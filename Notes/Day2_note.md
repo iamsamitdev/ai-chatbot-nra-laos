@@ -204,10 +204,10 @@ def build_context(documents: list[dict]) -> str:
     context_parts = []
     for i, doc in enumerate(documents, 1):
         part = f"""[เอกสาร {i}]
-รหัส: {doc['local_id']}
+จำนวนกิจกรรม: {doc.get('activity_count', 0)} ครั้ง
 แขวง: {doc['province']} | เมือง: {doc['district']}
-องค์กร: {doc['organization']}
-ปี: {doc['year_act']}
+องค์กร: {doc.get('organizations', 'N/A')}
+ช่วงปี: {doc.get('year_start', '')}–{doc.get('year_end', '')}
 ข้อมูล: {doc['content_text']}
 """
         context_parts.append(part)
@@ -290,20 +290,24 @@ def rag_answer(query: str, top_k: int = 5, chat_history: list = None) -> dict:
     # รวบรวม Sources สำหรับแสดงผู้ใช้
     sources = [
         {
-            "local_id": doc['local_id'],
-            "province": doc['province'],
-            "organization": doc['organization'],
-            "year": doc['year_act'],
-            "distance": doc['distance']
+            "province":       doc.get('province', 'N/A'),
+            "district":       doc.get('district', 'N/A'),
+            "village":        doc.get('village', 'N/A'),
+            "organizations":  doc.get('organizations', 'N/A'),
+            "year_start":     doc.get('year_start', ''),
+            "year_end":       doc.get('year_end', ''),
+            "activity_count": doc.get('activity_count', 0),
+            "distance":       doc.get('distance', 0)
         }
         for doc in documents
     ]
     
     return {
-        "query": query,
-        "answer": answer,
-        "sources": sources,
-        "context_used": context
+        "query":        query,
+        "answer":       answer,
+        "sources":      sources,
+        "context_used": context,
+        "mode":         "rag"
     }
 
 
@@ -326,7 +330,12 @@ if __name__ == "__main__":
         print(f"\n💬 คำตอบ:\n{result['answer']}")
         print(f"\n📚 แหล่งข้อมูล ({len(result['sources'])} รายการ):")
         for s in result['sources']:
-            print(f"  - {s['local_id']} | {s['province']} | {s['organization']} | ปี {s['year']}")
+            year_range = (
+                f"{s['year_start']}\u2013{s['year_end']}"
+                if s['year_start'] != s['year_end']
+                else str(s['year_start'])
+            )
+            print(f"  - {s['province']} / {s['district']} | {s['organizations']} | ปี {year_range}")
 ```
 
 ---
@@ -550,7 +559,12 @@ async def on_message(message: cl.Message):
         if sources:
             sources_text = "\n\n---\n**📚 แหล่งข้อมูล:**\n"
             for i, s in enumerate(sources[:3], 1):  # แสดงแค่ 3 อันแรก
-                sources_text += f"{i}. `{s['local_id']}` | {s['province']} | {s['organization']} | ปี {s['year']}\n"
+                year_range = (
+                    f"{s['year_start']}\u2013{s['year_end']}"
+                    if s.get('year_start') != s.get('year_end')
+                    else str(s.get('year_start', 'N/A'))
+                )
+                sources_text += f"{i}. {s['province']} / {s['district']} | {s['organizations']} | ปี {year_range}\n"
         
         # ส่งคำตอบ
         await cl.Message(

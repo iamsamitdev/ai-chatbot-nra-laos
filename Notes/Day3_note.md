@@ -203,10 +203,22 @@ def search_with_filters(
     
     # สร้าง SQL Query แบบ Dynamic
     base_query = """
-        SELECT 
-            d.id, d.local_id, d.province, d.district, d.village,
-            d.organization, d.year_act, d.total_area, d.total_uxo,
-            d.qty_bomb, d.qty_bomblet, d.qty_mine, d.totalbenefit,
+        SELECT
+            d.id,
+            d.province,
+            d.district,
+            d.village,
+            d.activity_count,
+            d.year_start,
+            d.year_end,
+            d.total_area,
+            d.total_uxo,
+            d.qty_bomb,
+            d.qty_bomblet,
+            d.qty_mine,
+            d.totalbenefit,
+            d.organizations,
+            d.activity_types,
             d.content_text,
             e.embedding <=> %s::vector AS distance
         FROM uxo_documents d
@@ -222,15 +234,15 @@ def search_with_filters(
         params.append(f"%{province}%")
     
     if organization:
-        base_query += " AND LOWER(d.organization) LIKE LOWER(%s)"
+        base_query += " AND LOWER(d.organizations) LIKE LOWER(%s)"
         params.append(f"%{organization}%")
     
     if year_from:
-        base_query += " AND d.year_act >= %s"
+        base_query += " AND d.year_start >= %s"
         params.append(year_from)
-    
+
     if year_to:
-        base_query += " AND d.year_act <= %s"
+        base_query += " AND d.year_end <= %s"
         params.append(year_to)
     
     if min_total_uxo is not None:
@@ -265,7 +277,12 @@ if __name__ == "__main__":
     
     print(f"พบ {len(results)} รายการใน Xiengkhuang (2020-2023):")
     for r in results:
-        print(f"  - {r['local_id']} | {r['year_act']} | {r['total_uxo']} UXO")
+        year_range = (
+            f"{r['year_start']}\u2013{r['year_end']}"
+            if r['year_start'] != r['year_end']
+            else str(r['year_start'])
+        )
+        print(f"  - {r['province']} / {r['district']} | ปี {year_range} | {r['total_uxo']} UXO")
     
     print()
     
@@ -279,7 +296,7 @@ if __name__ == "__main__":
     
     print(f"MAG ที่พบ UXO > 10 ชิ้น ({len(results2)} รายการ):")
     for r in results2:
-        print(f"  - {r['local_id']} | {r['province']} | {r['total_uxo']} UXO")
+        print(f"  - {r['province']} / {r['district']} / {r['village']} | {r['total_uxo']} UXO")
 ```
 
 #### เพิ่ม Filtering ใน Chainlit Chat
@@ -815,8 +832,13 @@ async def on_message(message: cl.Message):
         if sources:
             sources_md = "\n\n---\n### 📚 แหล่งข้อมูลอ้างอิง:\n"
             for i, s in enumerate(sources[:5], 1):
+                year_range = (
+                    f"{s['year_start']}\u2013{s['year_end']}"
+                    if s.get('year_start') != s.get('year_end')
+                    else str(s.get('year_start', 'N/A'))
+                )
                 distance_label = "ใกล้เคียงมาก" if s['distance'] < 0.3 else "ใกล้เคียง"
-                sources_md += f"{i}. **{s['local_id']}** | {s['province']} | {s['organization']} | ปี {s['year']} _{distance_label}_\n"
+                sources_md += f"{i}. **{s['province']} / {s['district']}** | {s['organizations']} | ปี {year_range} _{distance_label}_\n"
         
         await cl.Message(content=answer + sources_md).send()
         
@@ -905,6 +927,25 @@ class TestRAGPipeline:
         result = rag_answer("clearance activities by MAG")
         assert 'sources' in result
         assert len(result['sources']) > 0
+
+    def test_sources_have_correct_fields(self):
+        """ตรวจสอบว่า sources ใช้ Aggregated Schema field names ถูกต้อง"""
+        result = rag_answer("clearance in Savannakhet")
+        if result['sources']:
+            source = result['sources'][0]
+            assert 'province' in source
+            assert 'district' in source
+            assert 'village' in source
+            assert 'organizations' in source   # ✅ ไม่ใช่ organization
+            assert 'year_start' in source      # ✅ ไม่ใช่ year_act
+            assert 'year_end' in source        # ✅ ไม่ใช่ year_act
+            assert 'activity_count' in source  # ✅ ไม่ใช่ local_id
+
+    def test_general_greeting(self):
+        """ทดสอบว่าการทักทายใช้ General mode"""
+        result = rag_answer("สวัสดีครับ")
+        assert result['mode'] == 'general'
+        assert result['sources'] == []
 
 # รัน tests
 # pytest test_chatbot.py -v
